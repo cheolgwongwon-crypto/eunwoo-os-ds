@@ -9,6 +9,17 @@
 #include <stdio.h>
 #include <string.h>
 
+/* bounded string copy that always NUL-terminates (avoids strncpy truncation warnings) */
+static void copy_cstr(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (cap == 0) return;
+    n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 /* =============================================================== palette */
 
 typedef struct Palette {
@@ -175,13 +186,12 @@ static void cwd_display(const Os *os, char *out, int cap)
     const char *cwd = os->k.cwd;
     const char *home = OS_HOME_DIR;
     int hl = (int)strlen(home);
-    if (strcmp(cwd, home) == 0) { strncpy(out, "~", (size_t)cap - 1); out[cap - 1] = 0; return; }
+    if (strcmp(cwd, home) == 0) { copy_cstr(out, (size_t)cap, "~"); return; }
     if (strncmp(cwd, home, (size_t)hl) == 0 && cwd[hl] == '/') {
         snprintf(out, (size_t)cap, "~%s", cwd + hl);
         return;
     }
-    strncpy(out, cwd, (size_t)cap - 1);
-    out[cap - 1] = 0;
+    copy_cstr(out, (size_t)cap, cwd);
 }
 
 static void emit_prompt(Os *os)
@@ -246,8 +256,7 @@ static void hist_move(Os *os, int delta)
     if (sh->hist_n == 0) return;
     if (os->hist_idx < 0) {
         if (delta > 0) return;
-        strncpy(os->hist_saved, os->line, OS_LINE_MAX - 1);
-        os->hist_saved[OS_LINE_MAX - 1] = 0;
+        copy_cstr(os->hist_saved, sizeof(os->hist_saved), os->line);
         os->hist_idx = sh->hist_n - 1;
     } else if (delta < 0) {
         if (os->hist_idx > 0) os->hist_idx--;
@@ -255,7 +264,7 @@ static void hist_move(Os *os, int delta)
         if (os->hist_idx < sh->hist_n - 1) os->hist_idx++;
         else {
             os->hist_idx = -1;
-            strncpy(os->line, os->hist_saved, OS_LINE_MAX - 1);
+            copy_cstr(os->line, sizeof(os->line), os->hist_saved);
             os->line_len = (int)strlen(os->line);
             redraw_input(os);
             return;
@@ -264,8 +273,7 @@ static void hist_move(Os *os, int delta)
     if (os->hist_idx >= 0) {
         const char *h = shell_hist_get(sh, os->hist_idx);
         if (h) {
-            strncpy(os->line, h, OS_LINE_MAX - 1);
-            os->line[OS_LINE_MAX - 1] = 0;
+            copy_cstr(os->line, sizeof(os->line), h);
             os->line_len = (int)strlen(os->line);
         }
     }
@@ -399,8 +407,7 @@ static void run_input_line(Os *os)
     char cmd[OS_LINE_MAX];
     Shell *sh = &os->sh;
 
-    strncpy(cmd, os->line, OS_LINE_MAX - 1);
-    cmd[OS_LINE_MAX - 1] = 0;
+    copy_cstr(cmd, sizeof(cmd), os->line);
     os->line_len = 0;
     os->line[0] = 0;
     os->enter_count++;
@@ -453,8 +460,7 @@ static void key_set(Os *os, int *n, int x, int y, int w, int h, int act, int sty
     k->act = (uint8_t)act;
     k->style = (uint8_t)style;
     k->ch = ch;
-    strncpy(k->label, label, sizeof(k->label) - 1);
-    k->label[sizeof(k->label) - 1] = 0;
+    copy_cstr(k->label, sizeof(k->label), label);
 }
 
 static void build_keys(Os *os)

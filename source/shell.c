@@ -24,6 +24,17 @@ static int exec_list(Shell *s, ShSlot *sl, int *pi, int limit, int stops, int ru
 static char sh_word_buf[SH_SLOT_DEPTH + 1][SH_SCRIPT_MAX];
 static char sh_alias_buf[SH_SLOT_DEPTH + 1][SH_SCRIPT_MAX];
 
+/* bounded string copy that always NUL-terminates (avoids strncpy truncation warnings) */
+static void copy_cstr(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (cap == 0) return;
+    n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 /* ================================================================ output */
 
 void sh_emit(Shell *s, const char *txt, int len, int color)
@@ -109,8 +120,7 @@ int sh_setvar(Shell *s, const char *name, const char *val, int exported)
     for (i = 0; i < SH_VARS; i++) {
         ShVar *v = &s->vars[i];
         if (v->used && kstr_eq(v->name, name)) {
-            strncpy(v->val, val, SH_VAR_VAL - 1);
-            v->val[SH_VAR_VAL - 1] = 0;
+            copy_cstr(v->val, sizeof(v->val), val);
             if (exported) v->exported = 1;
             return 0;
         }
@@ -120,8 +130,8 @@ int sh_setvar(Shell *s, const char *name, const char *val, int exported)
     {
         ShVar *v = &s->vars[free_slot];
         memset(v, 0, sizeof(*v));
-        strncpy(v->name, name, SH_VAR_NAME - 1);
-        strncpy(v->val, val, SH_VAR_VAL - 1);
+        copy_cstr(v->name, sizeof(v->name), name);
+        copy_cstr(v->val, sizeof(v->val), val);
         v->used = 1;
         v->exported = exported ? 1 : 0;
     }
@@ -566,8 +576,7 @@ static int expand_dollar_str(Shell *s, const char *raw, int rawlen, int i,
             strcpy(out, "ewsh");
             *outlen = 4;
         } else if (s->pos_sp > 0 && (c - '0') <= s->argc) {
-            strncpy(out, s->pos_stack[s->pos_sp - 1].args[c - '1'], SH_ARG_LEN - 1);
-            out[SH_ARG_LEN - 1] = 0;
+            copy_cstr(out, SH_ARG_LEN, s->pos_stack[s->pos_sp - 1].args[c - '1']);
             *outlen = (int)strlen(out);
         } else {
             out[0] = 0; *outlen = 0;
@@ -592,7 +601,7 @@ static int expand_dollar_str(Shell *s, const char *raw, int rawlen, int i,
         }
         {
             const char *v = sh_getvar(s, name);
-            if (v) { strncpy(out, v, SH_ARG_LEN - 1); out[SH_ARG_LEN - 1] = 0; *outlen = (int)strlen(out); }
+            if (v) { copy_cstr(out, SH_ARG_LEN, v); *outlen = (int)strlen(out); }
             else *outlen = 0;
         }
         return 0;
@@ -654,7 +663,7 @@ static int expand_dollar_str(Shell *s, const char *raw, int rawlen, int i,
         name[n] = 0;
         {
             const char *v = sh_getvar(s, name);
-            if (v) { strncpy(out, v, SH_ARG_LEN - 1); out[SH_ARG_LEN - 1] = 0; *outlen = (int)strlen(out); }
+            if (v) { copy_cstr(out, SH_ARG_LEN, v); *outlen = (int)strlen(out); }
             else *outlen = 0;
         }
         *consumed = j - i;
@@ -829,7 +838,7 @@ static int expand_single(Shell *s, const char *raw, int rawlen, char *out, int c
     int ac = 0, base = s->arg_top, n;
     n = expand_word(s, raw, rawlen, 0, av, &ac, 1);
     if (n < 0) { s->arg_top = base; out[0] = 0; return -1; }
-    if (ac > 0) { strncpy(out, av[0], (size_t)cap - 1); out[cap - 1] = 0; }
+    if (ac > 0) { copy_cstr(out, (size_t)cap, av[0]); }
     else out[0] = 0;
     s->arg_top = base;
     return (int)strlen(out);
@@ -1000,10 +1009,9 @@ static int exec_simple(Shell *s, ShSlot *sl, int *pi, int limit, int run)
                 s->arg_top = saved_top;
                 return 1;
             }
-            strncpy(aname[nav], w0, SH_VAR_NAME - 1);
+            copy_cstr(aname[nav], sizeof(aname[nav]), w0);
             aname[nav][eq < SH_VAR_NAME ? eq : SH_VAR_NAME - 1] = 0;
-            strncpy(aval[nav], vbuf, SH_ARG_LEN - 1);
-            aval[nav][SH_ARG_LEN - 1] = 0;
+            copy_cstr(aval[nav], sizeof(aval[nav]), vbuf);
             nav++;
             ai++;
         }
@@ -1056,13 +1064,11 @@ static int exec_simple(Shell *s, ShSlot *sl, int *pi, int limit, int run)
             }
             if (rop[r] == TK_LT) {
                 if (!ep[0]) { sh_emit(s, "ewsh: missing input file\n", 25, SH_COL_RED); s->arg_top = saved_top; return 1; }
-                strncpy(in_path, ep, VFS_PATH_LEN - 1);
-                in_path[VFS_PATH_LEN - 1] = 0;
+                copy_cstr(in_path, sizeof(in_path), ep);
                 has_in = 1;
             } else {
                 if (!ep[0]) { sh_emit(s, "ewsh: missing output file\n", 27, SH_COL_RED); s->arg_top = saved_top; return 1; }
-                strncpy(out_path, ep, VFS_PATH_LEN - 1);
-                out_path[VFS_PATH_LEN - 1] = 0;
+                copy_cstr(out_path, sizeof(out_path), ep);
                 has_out = 1;
                 out_append = (rop[r] == TK_GTGT);
             }
@@ -1230,7 +1236,7 @@ static void def_function(Shell *s, ShSlot *sl, int name_idx, int brace_idx, int 
         return;
     }
     memset(&s->funcs[slot], 0, sizeof(ShFunc));
-    strncpy(s->funcs[slot].name, name, sizeof(s->funcs[slot].name) - 1);
+    copy_cstr(s->funcs[slot].name, sizeof(s->funcs[slot].name), name);
     s->funcs[slot].used = 1;
     {
         int bs = (body_start < end) ? sl->tok[body_start].off : sl->tok[end].off;
@@ -1318,8 +1324,7 @@ static int exec_for(Shell *s, ShSlot *sl, int *pi, int limit, int run)
         for (k = 0; k < n; k++) {
             int bstop = 0, bst, bi;
             char tmp[48];
-            strncpy(tmp, s->pos_stack[s->pos_sp - 1].args[k], 47);
-            tmp[47] = 0;
+            copy_cstr(tmp, sizeof(tmp), s->pos_stack[s->pos_sp - 1].args[k]);
             sh_setvar(s, vname, tmp, 0);
             s->in_loop++;
             bi = body_start;
@@ -1574,8 +1579,7 @@ int sh_push_args(Shell *s, int argc, char **argv)
     if (argc > 9) argc = 9;
     p->argc = argc;
     for (i = 0; i < argc; i++) {
-        strncpy(p->args[i], argv[i], 47);
-        p->args[i][47] = 0;
+        copy_cstr(p->args[i], sizeof(p->args[i]), argv[i]);
     }
     s->argc = p->argc;
     return 0;
@@ -1695,8 +1699,7 @@ static void comp_push(const char *t)
 {
     if (comp_n >= 40) return;
     if (comp_has(t)) return;
-    strncpy(comp_cand[comp_n], t, 47);
-    comp_cand[comp_n][47] = 0;
+    copy_cstr(comp_cand[comp_n], sizeof(comp_cand[comp_n]), t);
     comp_n++;
 }
 
@@ -1782,21 +1785,25 @@ int shell_complete(Shell *s, char *line, int *lenp, int maxlen)
             if (dl > VFS_PATH_LEN - 1) dl = VFS_PATH_LEN - 1;
             memcpy(dirpart, word, (size_t)dl);
             dirpart[dl] = 0;
-            strncpy(prefix, word + slash + 1, VFS_PATH_LEN - 1);
-            prefix[VFS_PATH_LEN - 1] = 0;
+            copy_cstr(prefix, sizeof(prefix), word + slash + 1);
         } else {
             dirpart[0] = 0;
-            strncpy(prefix, word, VFS_PATH_LEN - 1);
-            prefix[VFS_PATH_LEN - 1] = 0;
+            copy_cstr(prefix, sizeof(prefix), word);
         }
         /* ~ expansion in the directory part */
         if (dirpart[0] == '~') {
             char tmp[VFS_PATH_LEN];
             const char *home = sh_getvar(s, "HOME");
+            size_t hl, tl;
             if (!home) home = OS_HOME_DIR;
-            snprintf(tmp, sizeof(tmp), "%s%s", home, dirpart + 1);
-            strncpy(dirpart, tmp, VFS_PATH_LEN - 1);
-            dirpart[VFS_PATH_LEN - 1] = 0;
+            hl = strlen(home);
+            if (hl > sizeof(tmp) - 1) hl = sizeof(tmp) - 1;
+            memcpy(tmp, home, hl);
+            tl = strlen(dirpart + 1);
+            if (tl > sizeof(tmp) - 1 - hl) tl = sizeof(tmp) - 1 - hl;
+            memcpy(tmp + hl, dirpart + 1, tl);
+            tmp[hl + tl] = 0;
+            memcpy(dirpart, tmp, hl + tl + 1);
         }
         comp_plen = (int)strlen(prefix);
         comp_prefix = prefix;

@@ -10,6 +10,17 @@
 
 static char bi_buf[4096];
 
+/* bounded string copy that always NUL-terminates (avoids strncpy truncation warnings) */
+static void copy_cstr(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (cap == 0) return;
+    n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 /* =============================================================== helpers */
 
 void sh_errno_msg(Shell *s, const char *cmd, const char *arg, int rc)
@@ -95,7 +106,7 @@ static void ls_cb(void *ud, const char *name, Vnode *node, int is_dir, int is_ex
     if (name[0] == '.' && !ls_show_a) return;
     e = &ls_ents[ls_n++];
     memset(e, 0, sizeof(*e));
-    strncpy(e->name, name, sizeof(e->name) - 1);
+    copy_cstr(e->name, sizeof(e->name), name);
     e->is_dir = (uint8_t)is_dir;
     e->is_exec = (uint8_t)is_exec;
     e->is_sd = node == NULL;
@@ -108,7 +119,7 @@ static void ls_add_ent(const char *name, int is_dir)
     if (ls_n >= 100) return;
     e = &ls_ents[ls_n++];
     memset(e, 0, sizeof(*e));
-    strncpy(e->name, name, sizeof(e->name) - 1);
+    copy_cstr(e->name, sizeof(e->name), name);
     e->is_dir = (uint8_t)is_dir;
 }
 
@@ -276,8 +287,7 @@ static int bi_cd(Shell *s, int argc, char **argv)
     const char *old = sh_getvar(s, "PWD");
     int rc;
 
-    strncpy(oldbuf, old ? old : OS_HOME_DIR, VFS_PATH_LEN - 1);
-    oldbuf[VFS_PATH_LEN - 1] = 0;
+    copy_cstr(oldbuf, sizeof(oldbuf), old ? old : OS_HOME_DIR);
 
     if (argc > 1 && strcmp(argv[1], "-") == 0) {
         target = sh_getvar(s, "OLDPWD");
@@ -379,8 +389,7 @@ static int bi_cp(Shell *s, int argc, char **argv)
         return 1;
     }
     if (ss.is_dir) { sh_emitf(s, SH_COL_RED, "cp: -r not supported: '%s' is a directory\n", argv[1]); return 1; }
-    strncpy(dst, argv[2], VFS_PATH_LEN - 1);
-    dst[VFS_PATH_LEN - 1] = 0;
+    copy_cstr(dst, sizeof(dst), argv[2]);
     if (ksys_stat(s->k, dst, &ds) == 0 && ds.is_dir) {
         join_path(dst, sizeof(dst), argv[2], basename_of(argv[1]));
     }
@@ -402,8 +411,7 @@ static int bi_mv(Shell *s, int argc, char **argv)
         return 1;
     }
     if (ss.is_dir) { sh_emitf(s, SH_COL_RED, "mv: cannot move directory '%s'\n", argv[1]); return 1; }
-    strncpy(dst, argv[2], VFS_PATH_LEN - 1);
-    dst[VFS_PATH_LEN - 1] = 0;
+    copy_cstr(dst, sizeof(dst), argv[2]);
     if (ksys_stat(s->k, dst, &ds) == 0 && ds.is_dir) {
         join_path(dst, sizeof(dst), argv[2], basename_of(argv[1]));
     }
@@ -1477,8 +1485,8 @@ static int bi_alias(Shell *s, int argc, char **argv)
             int vlen = (int)strlen(argv[i] + eq + 1);
             memcpy(name, argv[i], (size_t)nl);
             name[nl] = 0;
-            strncpy(val, argv[i] + eq + 1, 79);
-            val[79] = 0;
+            copy_cstr(val, sizeof(val), argv[i] + eq + 1);
+            if (vlen > (int)strlen(val)) vlen = (int)strlen(val);
             if (vlen >= 2 && ((val[0] == '\'' && val[vlen - 1] == '\'') || (val[0] == '"' && val[vlen - 1] == '"'))) {
                 val[vlen - 1] = 0;
                 memmove(val, val + 1, (size_t)vlen - 1);
@@ -1491,8 +1499,8 @@ static int bi_alias(Shell *s, int argc, char **argv)
                 }
                 if (slot < 0) { sh_emit(s, "alias: table full (max 16)\n", 27, SH_COL_RED); return 1; }
                 memset(&s->aliases[slot], 0, sizeof(ShAlias));
-                strncpy(s->aliases[slot].name, name, 15);
-                strncpy(s->aliases[slot].val, val, 79);
+                copy_cstr(s->aliases[slot].name, sizeof(s->aliases[slot].name), name);
+                copy_cstr(s->aliases[slot].val, sizeof(s->aliases[slot].val), val);
                 s->aliases[slot].used = 1;
             }
         }
