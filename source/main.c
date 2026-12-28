@@ -44,6 +44,17 @@ static Os os_data;
 
 /* ------------------------------------------------------------- SD / libfat */
 
+/* bounded string copy that always NUL-terminates (avoids snprintf truncation warnings) */
+static void copy_cstr(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (cap == 0) return;
+    n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 static const char *sd_rel(const char *path)
 {
     if (path[0] == '/') return path + 1;
@@ -108,8 +119,15 @@ static int sd_list_dir(void *ud, const char *path, SdListCb cb, void *cbud)
         struct stat st;
         int is_dir = 0, size = 0;
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-        if (p[0]) snprintf(full, sizeof(full), "%s/%s", p, e->d_name);
-        else snprintf(full, sizeof(full), "%s", e->d_name);
+        if (p[0]) {
+            size_t pl = strlen(p);
+            if (pl > sizeof(full) - 2) pl = sizeof(full) - 2;
+            memcpy(full, p, pl);
+            full[pl] = '/';
+            copy_cstr(full + pl + 1, sizeof(full) - pl - 1, e->d_name);
+        } else {
+            copy_cstr(full, sizeof(full), e->d_name);
+        }
         if (stat(full, &st) == 0) {
             is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
             size = (int)st.st_size;
