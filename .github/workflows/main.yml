@@ -1,0 +1,87 @@
+name: Build NDS ROM
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host logic checks (gcc)
+        run: |
+          gcc -O2 -std=c99 -Wall -Wextra -Werror -Isource -o preview \
+            tools/preview.c source/kernel.c source/shell.c source/builtins.c source/os.c source/gfx.c
+          gcc -O2 -std=c99 -Wall -Wextra -Werror -DARM9 -Itools/nds_stub -Isource \
+            -c source/main.c -o main_host.o
+          ./preview checks
+          ./preview fuzz 20000
+
+      - name: Build ROM with devkitARM (devkitpro/devkitarm)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            devkitpro/devkitarm:latest \
+            make -j"$(nproc)"
+
+      - name: Verify ROM output
+        run: |
+          test -s eunwoo-os-ds.nds
+          ls -l eunwoo-os-ds.nds
+          sha256sum eunwoo-os-ds.nds | tee eunwoo-os-ds.nds.sha256
+
+      - name: Upload ROM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eunwoo-os-ds-nds
+          path: |
+            eunwoo-os-ds.nds
+            eunwoo-os-ds.nds.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: EUNWOO-OS DS ${{ github.ref_name }}
+          files: |
+            eunwoo-os-ds.nds
+            eunwoo-os-ds.nds.sha256
+          body: |
+            ## 🐧 EUNWOO-OS DS ${{ github.ref_name }} — 민트 'ㅌ' 미니멀 커널 + ewsh
+
+            devkitARM + libnds v2(calico)로 자동 빌드된 `.nds` 홈브루 ROM입니다.
+            **Fuzix / xv6 에서 영감을 받은 100% 자작 no-MMU C 마이크로커널** (ARM946E-S 67MHz)
+            + bash 호환 서브셋 셸 `ewsh 1.0` 이 들어 있습니다.
+            (EtchedPixels/FUZIX 업스트림 바이너리 포팅이 아닙니다!)
+
+            ### 내려받기
+            - **`eunwoo-os-ds.nds`** — ROM 본체 (TWiLight Menu++ 등에서 실행)
+            - `eunwoo-os-ds.nds.sha256` — 체크섬
+
+            ### DSi에 넣는 방법 (TWiLight Menu++ / Unlaunch)
+            1. 위 `.nds` 파일을 내려받습니다.
+            2. SD카드의 `sd:/roms/nds/` 폴더에 복사합니다. (폴더가 없으면 만드세요)
+            3. DSi에서 TWiLight Menu++를 실행하고 목록에서 **EUNWOO-OS DS**를 선택합니다.
+
+            에뮬레이터(melonDS, DeSmuME, Lemuroid 등)에서는 파일을 열기만 하면 됩니다.
+
+            ### 조작
+            - **터치**: 전체 QWERTY 키보드 + `SHIFT` / `SYM`(bash 기호 31종 + `&& || $? $# $(( )) %` 매크로) + 상단 퀵바 `TAB` `CTRL+C` `UP` `DN` `|` `>` `$`
+            - **버튼**: `A`=TAB 자동완성 · `B`=CTRL+C · `START`=Enter · `SELECT`=SYM 전환 · `X`=SHIFT 전환 · `Y`=화면 지우기 · `L/R`=스크롤백 페이지 · `↑↓`=히스토리
+            - **이스터에그**: `420` → 터미널이 **GOLD**로! · `trevor` · `beep 440` / `beep C5` · `echo 440 > /dev/speaker`
+            - **커널**: `ps` `top` `free` `df` `syscalls` `strace on` `neofetch` `cat /proc/cpuinfo|meminfo|uptime|version|tasks|syscalls|inodes`
+
+            자세한 설명과 빌드 방법은 [README](https://github.com/${{ github.repository }}#readme) 를 참고하세요.
+          generate_release_notes: false
